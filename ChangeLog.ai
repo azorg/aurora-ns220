@@ -1,3 +1,18 @@
+2026.11.23 [Вт] (модель AI-ассистент, pi) <AI/pi>
+ * NS220: подтверждено, что Debian-chroot на microSD и сервисы стенда
+   (mnt-chroot, ns220-chroot, csshd-chroot, cnet-chroot) стартуют при
+   загрузке системы. Планшет был подключён по USB в MTP-режиме
+   (0bb4:0afe, RNDIS не поднят, 192.168.2.15 недоступен) — работал по
+   Wi-Fi 192.168.1.241 (ssh 22, ICMP фильтруется — планшет в ICMP-скане
+   не виден, только TCP-скан). Все 4 юнита включены (systemctl enable;
+   `systemctl enable mnt-chroot` без суффикса на этом systemd не
+   резолвится — надо mnt-chroot.mount). ПРОВЕРЕНО ПЕРЕЗАГРУЗКОЙ:
+   после systemctl reboot все юниты active, csshd :2222 и cnet-консоль
+   :2323 отвечают, cnet node-ns220 держит 2 peer'а (node-freelab,
+   node-de), ping6 cnet0 (хост) -> fd00:037a:b722:dbd2:f625:afc2:509e:978e
+   3/3, в chroot — go 1.27.4. /mnt/chroot 20% (20.1 ГБ свободно),
+   /home 11%, / 32% (после system-updates от 11.23).
+
 2026.11.23 [Пн] (модель AI-ассистент, pi) <AI/pi>
  * Debian-chroot стенда NS220 переехал с eMMC на microSD 29.8 ГБ (причина:
    /home был занят на 87 % — 1.1 ГБ свободно, / — на 96 %).
