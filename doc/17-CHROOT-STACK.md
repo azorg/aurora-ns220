@@ -393,3 +393,78 @@ overlay и SOCKS5-прокси работают. Свободно: `/home` — 3
   `GOCACHE` лучше держать на eMMC (`/home/user/.cache`).
 * Карта — расходник: `store` cnet, ключи и конфиги `pi` живут в chroot,
   т.е. на карте; критичное дублировать на eMMC.
+
+## 17.14. Почему «не стартует ClearTERM»: chroot снимал /dev/pts хоста (2026.11.23)
+
+**Симптом.** Приложение ClearTERM (и любой терминал/`script`/`tmux`) из меню
+Aurora не открывается; в `~/.local/state/cterm/launcher.log`:
+
+```
+cterm: cterm: fyneterm: start pty: open /dev/pts/12: no such file or directory
+cterm-launcher: process exited rc=1 within 3s
+cterm-launcher: retry with software rendering (llvmpipe)   # тот же rc=1
+```
+
+Лаунчер честно повторяет запуск с llvmpipe — но GPU тут ни при чём: падает
+создание pty, а не EGL. Симптом выглядит как «приложение не стартует».
+
+**Что нашли (проверено).** На хосте `/dev/pts` смонтирован, но **пустой**, при
+этом `cat /proc/sys/kernel/pty/nr` = 12: двенадцать pty живы, а их узлов в
+`/dev/pts` нет. `open("/dev/ptmx")` проходит, `TIOCGPTN` отдаёт номер 12, но
+`/dev/pts/12` не существует → приложение падает. Иначе говоря, процессы
+аллоцируют pty в «осиротевший» экземпляр devpts, а видимый `/dev/pts` — другой.
+
+**Причина.** `/dev` и `/dev/pts` в Aurora смонтированы как **shared**
+(`shared:2` / `shared:4`, mount-propagation). Скрипты стенда делали
+`mount --bind /dev $R/dev` и `mount --bind /dev/pts $R/dev/pts` — такая копия
+попадает **в ту же peer-группу**, что и хостовый оригинал. Дальше любое
+`umount` внутри chroot (`debian-enter` размонтирует всё при выходе,
+`ns220-svc umount` — при остановке юнита) распространяется на хост и снимает
+`/dev/pts` **у Aurora**. Оставшиеся процессы держат мастера, а новых узлов нет.
+
+Воспроизводится одной командой (на стенде с поднятыми монтированиями):
+
+```sh
+sudo ns220-svc umount && ls /dev/pts | wc -l     # было 12 → 0
+```
+
+**Решение** (в скриптах, установлено на планшет):
+
+1. `scripts/ns220-chroot-svc.sh` (`/usr/local/bin/ns220-svc`), `scripts/debian-chroot`,
+   `packaging/debian-chroot/debian-enter.c`: после каждого `mount --bind`
+   точка монтирования переводится в slave —
+   `mount --make-rprivate` (fallback `--make-rslave`) для shell-скриптов и
+   `mount(NULL, p, NULL, MS_REC|MS_SLAVE, NULL)` в `debian-enter.c`.
+   Тогда mount/umount внутри chroot не виден хосту.
+2. `/dev/pts` в chroot монтируется **явно и последним** (после `/dev`):
+   `mount --bind /dev/pts $R/dev/pts`. Это именно bind хостового devpts, а не
+   новый экземпляр — pty-номера на хосте и в chroot совпадают (важно для
+   csshd-сессий и для `ns220-svc status`).
+3. `ns220-svc mount` в начале проверяет хостовый `/dev/pts`
+   (`grep ' /dev/pts ' /proc/self/mountinfo`) и при необходимости
+   монтирует его (`mount -t devpts devpts /dev/pts -o gid=5,mode=620`).
+   Проверка идёт до запуска сервисов — пока на devpts нет открытых pty,
+   восстановление безопасно.
+
+**Проверка (после ребута):**
+
+```sh
+grep ' /dev/pts ' /proc/self/mountinfo        # ровно ОДНА строка, shared:4
+ls /dev/pts | wc -l                           # узлы = числу живых pty
+python3 -c 'import pty,os; m,s=pty.openpty(); print(os.ttyname(s), os.path.exists(os.ttyname(s)))'
+sudo ns220-svc umount; ls /dev/pts | wc -l    # не меняется
+sudo ns220-svc mount;  ls /dev/pts | wc -l
+sudo debian-chroot /bin/true; ls /dev/pts | wc -l        # не меняется
+sudo debian-enter /bin/true;  ls /dev/pts | wc -l        # не меняется
+# затем запустить ClearTERM из меню: в launcher.log не должно быть start pty
+```
+
+**Если /dev/pts уже сломан** (симптом «приложение не стартует», `nr > 0`, а
+каталог пуст): перезагрузить планшет. Пересоздать devpts «на живую» нельзя —
+уже открытые pty останутся в старом экземпляре, и приложения продолжат
+падать; после ребута стенд поднимется с исправленными скриптами.
+
+**Заодно исправлено** в `ns220-svc`: `status` падал с
+`/usr/local/bin/ns220-svc: line 106: chroot: not found` — в юните узкий PATH,
+а `chroot` в Aurora лежит в `/usr/sbin`; теперь путь ищется (`command -v`,
+fallback `/usr/sbin/chroot`).

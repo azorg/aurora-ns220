@@ -29,6 +29,28 @@ INCHROOT=/opt/ns220
 
 die() { echo "ns220-svc: $*" >&2; exit 1; }
 
+# Точка монтирования — «раб» (slave): ни mount, ни umount внутри chroot не
+# распространяются на хост (B049, doc/17 §17.14). Без этого bind-копия
+# /dev/pts попадает в ту же peer-группу, что хостовый /dev/pts (shared:4), и
+# остановка стенда снимала /dev/pts ХОСТА: процессы с pty остаются, а новых
+# терминалов (ClearTERM) нет — "start pty: open /dev/pts/N: no such file".
+make_slave() {
+	[ -d "$1" ] || return 0
+	mount --make-rprivate "$1" 2>/dev/null ||
+		mount --make-rslave "$1" 2>/dev/null || true
+}
+
+# Хостовый /dev/pts обязан быть живым до запуска сервисов стенда. Восстановить
+# devpts можно только пока на нём нет открытых pty, поэтому проверка — в начале
+# mount_chroot (юнит стартует рано, до входа пользователя).
+ensure_host_pts() {
+	if ! grep -q " /dev/pts " /proc/self/mountinfo 2>/dev/null; then
+		mkdir -p /dev/pts
+		mount -t devpts devpts /dev/pts -o gid=5,mode=620 2>/dev/null &&
+			echo "ns220-svc: /dev/pts восстановлен (devpts)" >&2 || true
+	fi
+}
+
 mount_chroot() {
 	[ -d "$R" ] || die "нет rootfs: $R"
 	# /home в Aurora noexec — иначе внутри chroot ничего не запустится
@@ -40,10 +62,21 @@ mount_chroot() {
 	# Поэтому setuid-биты (/home смонтирован nosuid) в chroot не работают:
 	# sudo/passwd внутри chroot не запускаются. root в chroot — отдельный
 	# вход (`cssh -p 2222 root@...`), пароли — через `chpasswd`.
-	for d in proc sys dev dev/pts; do
+	ensure_host_pts
+	for d in proc sys dev; do
 		mkdir -p "$R/$d"
-		mountpoint -q "$R/$d" 2>/dev/null || mount --bind "/$d" "$R/$d"
+		if ! mountpoint -q "$R/$d" 2>/dev/null; then
+			mount --bind "/$d" "$R/$d" && make_slave "$R/$d"
+		fi
 	done
+	# dev/pts — отдельно и только после /dev: bind хостового devpts, чтобы
+	# pty-номера были одни и те же на хосте и в chroot.
+	if [ -d /dev/pts ]; then
+		mkdir -p "$R/dev/pts"
+		if ! mountpoint -q "$R/dev/pts" 2>/dev/null; then
+			mount --bind /dev/pts "$R/dev/pts" && make_slave "$R/dev/pts"
+		fi
+	fi
 	mkdir -p "$R/tmp"
 	mountpoint -q "$R/tmp" 2>/dev/null ||
 		mount -t tmpfs -o mode=1777 tmpfs "$R/tmp"
@@ -86,7 +119,9 @@ RESOLV
 bind_dir() {  # $1 = каталог хоста, $2 = цель внутри chroot
 	[ -d "$1" ] || return 0
 	mkdir -p "$2"
-	mountpoint -q "$2" 2>/dev/null || mount --bind "$1" "$2"
+	if ! mountpoint -q "$2" 2>/dev/null; then
+		mount --bind "$1" "$2" && make_slave "$2"
+	fi
 }
 
 umount_chroot() {
@@ -100,7 +135,10 @@ umount_chroot() {
 }
 
 in_chroot() {
-	chroot "$R" "$@"
+	# PATH у юнита узкий: chroot в Aurora — busybox-овский /usr/sbin/chroot,
+	# без этого `ns220-svc status` падал с "chroot: not found".
+	CHROOT_BIN=${CHROOT_BIN:-$(command -v chroot 2>/dev/null || echo /usr/sbin/chroot)}
+	"$CHROOT_BIN" "$R" "$@"
 }
 
 case "${1:-}" in

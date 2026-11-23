@@ -28,6 +28,7 @@
 [x] Узел cnet node-ns220 в кластере: 0.1.28+8863876 (armv7), ID fd00:37a:b722:dbd2:f625:afc2:509e:978e, паспорт от epc-регистратора, dial node-de + freelab.su, выход по умолчанию через node-de, iptun cnet0 /16; peers node-de/node-freelab — doc/17 §17.5-17.6, ~/work/cnet/doc/test-cluster
 [x] Кросс-сборка для armv7: cnet (BUG 0052 в ~/work/cnet исправлен, commit 8863876a) и clear-ssh (патч go-fuse + patchelf) — scripts/build-armv7-chroot.sh, patches/go-fuse-2.12.1-splice-32bit.patch
 [x] Корень chroot на microSD: /dev/mmcblk1p1 (ext4, UUID 8f89560b-...) -> /mnt/chroot, симлинк /home/chroot/debian; mnt-chroot.mount + RequiresMountsFor в юнитах стенда; все 4 юнита enabled и стартуют при загрузке (проверено перезагрузкой 2026.11.23) — doc/17 §17.13
+[~] ClearTERM из меню Aurora не стартовал: причина — chroot снимал /dev/pts хоста (mount propagation, B049); правки ns220-svc/debian-chroot/debian-enter (make-slave) в репо и установлены; осталось проверить после ребута + запуск ClearTERM — doc/17 §17.14
 [x] Стенд на трёх systemd-юнитах: ns220-chroot (только монтирования), csshd-chroot (:2222), cnet-chroot (cnet --iptun=on); пример — ~/work/cnet/deploy/cnet-chroot.service (commit b6bf3ae9) — doc/17 §17.2
 [x] Пользователь user в chroot (uid/gid 100000, home /home/aurora, пароль 1234); вход `cssh/ssh -p 2222 user@...` — doc/17 §17.3
 [x] DNS/сеть в chroot: resolv.conf на публичные DNS + gai.conf (IPv4 first) + группа inet (GID 3003) для user/clearssh; ping-обёртка (root→uid 100000) — doc/17 §17.9

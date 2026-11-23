@@ -47,6 +47,17 @@ mount -o remount,exec /home 2>/dev/null || true
 OURS=
 remember() { OURS="$OURS $1"; }
 
+# Точка монтирования — «раб» (slave): mount/umount внутри chroot не должны
+# распространяться на хост. /dev и /dev/pts в Aurora — shared-монтирования
+# (shared:2/shared:4); без этого выход из chroot снимал /dev/pts ХОСТА и все
+# новые pty пропадали (ClearTERM: "start pty: open /dev/pts/N: no such file",
+# B049, doc/17 §17.14).
+make_slave() {
+    [ -d "$1" ] || return 0
+    mount --make-rprivate "$1" 2>/dev/null ||
+        mount --make-rslave "$1" 2>/dev/null || true
+}
+
 umount_all() {
     for d in $OURS; do
         while mountpoint -q "$d" 2>/dev/null; do
@@ -58,7 +69,7 @@ umount_all() {
 mount_one() {  # $1 = путь внутри системы (proc, sys, dev, dev/pts)
     [ -d "$R/$1" ] || mkdir -p "$R/$1"
     if ! mountpoint -q "$R/$1" 2>/dev/null; then
-        mount --bind "/$1" "$R/$1" && remember "$R/$1"
+        mount --bind "/$1" "$R/$1" && remember "$R/$1" && make_slave "$R/$1"
     fi
 }
 
@@ -67,7 +78,7 @@ mount_dir() {  # $1 = источник на хосте, $2 = цель внутр
     [ -d "$1" ] || return 0
     mkdir -p "$2"
     if ! mountpoint -q "$2" 2>/dev/null; then
-        mount --bind "$1" "$2" && remember "$2"
+        mount --bind "$1" "$2" && remember "$2" && make_slave "$2"
     fi
 }
 

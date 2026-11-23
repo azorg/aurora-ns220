@@ -411,3 +411,21 @@ lipstick окно остаётся 1200×1920. То есть ОС на этом 
 **Вывод:** без SIM-карты регистрации в сети нет, экстренный вызов невозможен.
 Звонок на 112 мы намеренно **не проверяем** (реальная служба спасения).
 С появлением SIM — проверять только тестовым номером оператора.
+
+## B049. ClearTERM «не стартует»: chroot снимал `/dev/pts` хоста (mount propagation)
+**Симптом:** приложение из меню Aurora не открывается; в
+`~/.local/state/cterm/launcher.log` — `fyneterm: start pty: open /dev/pts/12:
+no such file or directory`, лаунчер повторяет запуск с llvmpipe и тоже падает.
+`/dev/pts` смонтирован, но пуст, при этом `/proc/sys/kernel/pty/nr` = 12.
+**Причина:** `/dev` и `/dev/pts` в Aurora — shared-монтирования
+(`shared:2`/`shared:4`). `mount --bind /dev/pts $R/dev/pts` в скриптах стенда
+попадает в ту же peer-группу, поэтому `umount` внутри chroot
+(`debian-enter` при выходе, `ns220-svc umount` при остановке юнита)
+распространяется на хост и снимает `/dev/pts` у Aurora: pty-мастера у
+процессов остаются, новых узлов нет. Воспроизведение: `sudo ns220-svc umount;
+ls /dev/pts | wc -l` → 0.
+**Решение:** после каждого bind — `mount --make-rprivate` (shell) /
+`MS_REC|MS_SLAVE` (`debian-enter.c`); `/dev/pts` в chroot — явный bind
+хостового devpts последним; `ns220-svc mount` проверяет и при необходимости
+восстанавливает хостовый `/dev/pts` до запуска сервисов. Уже сломанное
+состояние лечится только перезагрузкой. Детали и проверка — doc/17 §17.14.

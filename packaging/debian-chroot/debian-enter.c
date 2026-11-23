@@ -45,6 +45,23 @@ static void warn_mount(const char *src, const char *tgt, const char *fstype,
                 src ? src : "(null)", tgt, strerror(errno));
 }
 
+/*
+ * Сделать точку монтирования "рабом" (slave): монтирования/размонтирования
+ * ВНУТРИ неё не распространяются на родителя.
+ *
+ * Зачем (баг B049, 2026.11.23): /dev и /dev/pts в Aurora — shared-монтирования
+ * (shared:2 / shared:4). `mount --bind /dev/pts $R/dev/pts` создаёт копию В ТОЙ ЖЕ
+ * peer-группе, поэтому umount внутри chroot при выходе распространяется на хост
+ * и снимает ЕГО /dev/pts со всеми pty. После этого у работающих процессов
+ * остаются masters, а /dev/pts пуст: приложения, создающие pty (ClearTERM),
+ * падают с "start pty: open /dev/pts/12: no such file or directory".
+ */
+static void make_slave(const char *p)
+{
+    if (mount(NULL, p, NULL, MS_REC | MS_SLAVE, NULL) != 0)
+        fprintf(stderr, "debian-enter: make-slave %s: %s\n", p, strerror(errno));
+}
+
 static void mkdir_p(const char *path)
 {
     if (mkdir(path, 0755) != 0 && errno != EEXIST)
@@ -88,6 +105,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "debian-enter: bind %s: %s\n", HOST_HOME, strerror(errno));
         return 1;
     }
+    make_slave(BIND_BASE);
     /* снять noexec с bind-копии (флаги /home не трогаем) */
     if (mount(NULL, BIND_BASE, NULL, MS_REMOUNT | MS_BIND, NULL) != 0)
         fprintf(stderr, "debian-enter: remount exec: %s\n", strerror(errno));
@@ -102,18 +120,26 @@ int main(int argc, char **argv)
     char p[600];
     snprintf(p, sizeof p, "%s/tmp", root);   mkdir_p(p);
     warn_mount("tmpfs", p, "tmpfs", MS_NOSUID | MS_NODEV, "mode=1777");
+    make_slave(p);
 
     snprintf(p, sizeof p, "%s/proc", root);  mkdir_p(p);
     warn_mount("proc", p, "proc", 0, NULL);
+    make_slave(p);
 
     snprintf(p, sizeof p, "%s/sys", root);   mkdir_p(p);
     warn_mount("sysfs", p, "sysfs", 0, NULL);
+    make_slave(p);
 
     snprintf(p, sizeof p, "%s/dev", root);   mkdir_p(p);
     warn_mount("/dev", p, NULL, MS_BIND, NULL);
+    make_slave(p);
 
+    /* /dev/pts — именно bind хостового devpts (не новый экземпляр): один и тот
+       же pty-номер виден и на хосте, и в chroot. Без make_slave umount при
+       выходе снимает /dev/pts на хосте (см. make_slave выше). */
     snprintf(p, sizeof p, "%s/dev/pts", root); mkdir_p(p);
     warn_mount("/dev/pts", p, NULL, MS_BIND, NULL);
+    make_slave(p);
 
     char rf[600];
     snprintf(rf, sizeof rf, "%s/etc/resolv.conf", root);

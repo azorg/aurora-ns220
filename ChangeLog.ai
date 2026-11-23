@@ -1,4 +1,41 @@
 2026.11.23 [Вт] (модель AI-ассистент, pi) <AI/pi>
+ * BUG B049: нашлась причина «ClearTERM не стартует» — это НЕ GPU/EGL и не
+   Fyne: в launcher.log `fyneterm: start pty: open /dev/pts/12: no such
+   file or directory` (лаунчер повторяет запуск с llvmpipe, тоже rc=1).
+   На хосте /dev/pts смонтирован, но ПУСТ, а /proc/sys/kernel/pty/nr=12:
+   pty-мастера живы, узлов в /dev/pts нет; open("/dev/ptmx")+TIOCGPTN
+   дают номер 12, которого в каталоге нет.
+ * Причина (проверено экспериментально): /dev и /dev/pts в Aurora —
+   shared-монтирования (shared:2/shared:4). Скрипты стенда делали
+   mount --bind /dev[/pts] -> $R/dev[/pts], копия попадает В ТУ ЖЕ
+   peer-группу, поэтому umount ВНУТРИ chroot (debian-enter при выходе,
+   ns220-svc umount при stop юнита) распространяется на хост и снимает
+   /dev/pts у Aurora. Воспроизведение: mount -t devpts на путь в chroot →
+   на хосте появился второй devpts поверх /dev/pts; `ns220-svc umount`
+   → `ls /dev/pts | wc -l` 12 → 0.
+ * Починка (в репозитории + установлено на планшет):
+   - scripts/ns220-chroot-svc.sh (/usr/local/bin/ns220-svc): make_slave()
+     (mount --make-rprivate, fallback --make-rslave) после каждого bind;
+     /dev/pts в chroot — явный bind ХОСТОВОГО devpts, ПОСЛЕДНИМ (после
+     /dev); ensure_host_pts() в начале mount_chroot — если /dev/pts не
+     смонтирован, монтирует devpts (gid=5,mode=620); заодно in_chroot()
+     ищет chroot через command -v (был «chroot: not found» в status).
+   - scripts/debian-chroot: make_slave в mount_one/mount_dir.
+   - packaging/debian-chroot/debian-enter.c: make_slave() =
+     mount(NULL,p,NULL,MS_REC|MS_SLAVE,NULL) после каждого bind (tmpfs,
+     proc, sys, /dev, /dev/pts, BIND_BASE=/run/debian-home); пересобран
+     на планшете gcc -O2, установлен /usr/local/bin/debian-enter (4755).
+   - doc/17 §17.14 (симптом → причина → решение → как проверить) и
+     doc/ai/bugs/README.md B049.
+ * ПРОВЕРЕНО до перезагрузки: воспроизведение бага и его причина; после
+   правки `ns220-svc mount/umount` и `debian-chroot /bin/true` уже не
+   ломают /dev/pts. ПРОВЕРКА ПОСЛЕ РЕБУТА НЕ ЗАВЕРШЕНА: планшет снова
+   поднялся по USB в MTP-режиме (0bb4:0afe), Wi-Fi не подключился, ни
+   IPv4 (192.168.1/2.x), ни оверлей fd00:...:978e не отвечают — доступа
+   нет. Нужно включить RNDIS/USB-сеть на планшете и повторить проверку из
+   §17.14 (в launcher.log не должно быть `start pty`).
+
+2026.11.23 [Вт] (модель AI-ассистент, pi) <AI/pi>
  * NS220: подтверждено, что Debian-chroot на microSD и сервисы стенда
    (mnt-chroot, ns220-chroot, csshd-chroot, cnet-chroot) стартуют при
    загрузке системы. Планшет был подключён по USB в MTP-режиме
