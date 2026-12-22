@@ -1,3 +1,61 @@
+2026.11.26 [Ср] (модель AI-ассистент, pi) <AI/pi>
+ * СДЕЛАНО: постоянный доступ к планшету независимо от его сети - через
+   cnet-сервисный порт вместо ядра. Планшет (chroot node.yaml): proxy
+   `ssh-overlay` (in=overlay, listen overlay://:2222, engine.flags=socks5,
+   allow-targets: ["loopback"]); на узлах кластера: proxy `ns220-ssh`
+   (tcp 127.0.0.1:1222 -> overlay://ns220:2222) + скрипты
+   /usr/local/bin/ns220-bridge (SOCKS5-мост) и /usr/local/bin/ns220
+   (доступ из любой точки через прыжок на midipc).
+   Проверено: ssh с midipc и `ns220 'cmd'` с epc дают MVK-2020.localdomain,
+   cnet 0.1.30+1582ec25, armv7l. Ядро Aurora на входящем пути не участвует,
+   IP планшета не важен (только uid.ID), наружу ничего не открыто.
+   Детали и схема - doc/18 §18.6.0; cnet: doc/test-cluster/access.txt.
+ * ОТКРЫТЫЙ ВОПРОС (долг): csshd планшета принимает ключ midipc, но
+   добавление ключей других узлов в /root/.cssh/authorized-keys и
+   /root/.ssh/authorized_keys не помогает (после рестарта csshd) - стор
+   ключей, который реально читает csshd, не найден; для доступа с других
+   узлов используется прыжок на midipc.
+ * ЗАМЕЧАНИЕ по cssh 0.0.23: SOCKS5-ответ cnet-прокси отдаёт BND.ADDR как
+   домен из 32 символов (uid.ID), из-за чего `nc -X 5` падает
+   ("unsupported address type"); поэтому мост - на python (socat/ssh -o
+   ProxyCommand=/usr/local/bin/ns220-bridge).
+
+ * УТОЧНЕНО (проверка 2026-11-26, doc/18 §18.7.0): пересобрать ядро самим
+   НЕЛЬЗЯ — нет исходников: в `ssu omp`/`ssu hotfixes` отсутствует
+   kernel-source (`zypper se -s --type srcpackage kernel` пусто),
+   `/usr/src/kernels` и `/lib/modules/3.18.79/{build,source}` пусты,
+   `kernel-headers 3.18.136` — только userland. Ядро 3.18.79 собрано в OBS
+   OMP (Linaro GCC 6.3.1, 2023-03-27) из внутреннего MTK-BSP; boot-образ —
+   стандартный ANDROID! v0 из RPM `droid-hal-aq_ns220-img-boot-0.11-1.3.7`.
+   Устройство: DT MT8735A (`mediatek,MT6735`), драйверы silead_touch,
+   wlan_drv_gen3/wmt_drv, gps/fm/bt, сенсоры, bq25601, pn544, Mali вкомпилирован.
+   Добавлены §18.7.5 (что подготовить заранее: config.gz+DTB, перепаковка
+   boot.img, восстановление, тесты) и §18.7.4 (обходы без ядра).
+2026.11.26 [Ср] (модель AI-ассистент, pi) <AI/pi>
+ * ДОБАВЛЕН doc/18-IPV6-KERNEL-BUG.md — канонический документ про
+   IPv6-дефект ядра Aurora 4 (MTK 3.18.79): исходящий `connect()` без bind
+   (обходы: bind6.so для C/libc, `bind-address: "::"` для ClearSSH/Go,
+   `Dialer.LocalAddr` для своих Go-программ, cnet-прокси 1080) и НОВОЕ
+   уточнение 2026-11-26: входящий IPv6-TCP рвётся RST на ПЕРВОМ сегменте
+   данных (доказано tcpdump'ом на самом планшете и тремя независимыми
+   серверами: csshd :2222 на `::`, csshd :2223 на точном адресе,
+   python-эхо; привязка слушателя не помогает). Следствие: снаружи в
+   планшет по оверлейному IPv6 зайти нельзя; рабочий доступ — IPv4
+   (`cssh -p 2222 root@192.168.1.241`, `ssh -p 22 root@192.168.2.15`).
+ * ДОБАВЛЕН раздел про пересборку ядра: что уже есть (kernel 3.18.79,
+   `/proc/config.gz`, `/lib/modules/3.18.79`, загрузчик не проверяет
+   подпись, IMA off, восстановление preloader/DA `mtkrun.sh`), что
+   нужно (исходники MTK BSP 3.18 — узкое место, armhf-тулчейн gcc 4.9-7,
+   правка `tcp_v6_connect`/пути accept, перепаковка boot.img: `name[16]`
+   по 0x30, cmdline по 0x40), риски и альтернативы без пересборки
+   (обратный SSH-туннель с планшета, cnet-мост TCP→оверлей).
+ * СИНХРОНИЗИРОВАНО с cnet: `doc/ai/audit/0005.audit-ipv6-aurora-tcp6-
+   source-hash.txt` §8.5 (уточнение про входящие), `doc/test-cluster/
+   access.txt` (доступ к ns220 — только IPv4).
+ * ПРАВКИ: doc/00-INDEX.md (строка 18), doc/17-CHROOT-STACK.md §17.6.2
+   (исправлено «входящий IPv6-TCP работает» → верно только до этапа
+   данных), doc/ai/bugs/README.md (B050).
+
 2026.11.23 [Вт] (модель AI-ассистент, pi) <AI/pi>
  * BUG B049: нашлась причина «ClearTERM не стартует» — это НЕ GPU/EGL и не
    Fyne: в launcher.log `fyneterm: start pty: open /dev/pts/12: no such

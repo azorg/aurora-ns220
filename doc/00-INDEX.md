@@ -51,6 +51,7 @@ aurora-ns220/
 | 15 | [15-PERIPHERALS.md](15-PERIPHERALS.md) | периферия из Go: звук, микрофон дБ, вибро, GPS, G-сенсор, кнопки, подсветка, сон, модем |
 | 16 | [16-FINDINGS-NS220.md](16-FINDINGS-NS220.md) | **сводка находок по железу**: кнопки (POWER/vol/BACK/UP=59/DOWN=60/HOME, Reset), подсветка, сон, сенсоры, GPS, SIM |
 | 17 | [17-CHROOT-STACK.md](17-CHROOT-STACK.md) | **chroot-стенд**: Node 22 + pi, ClearSSH :222, узел cnet node-ns220, /home/aurora, автозапуск ns220-chroot |
+| 18 | [18-IPV6-KERNEL-BUG.md](18-IPV6-KERNEL-BUG.md) | **IPv6-дефект ядра Aurora**: исходящий connect() и входящий первый DATA (RST), обходы (bind6.so / bind-address), доступ только по IPv4, вопрос пересборки ядра |
 
 ## Материалы (doc/ai/)
 
